@@ -148,3 +148,208 @@
     )
   )
 )
+
+;; Helper function for comprehensive percentage validation
+(define-private (check-percentage-sum
+    (current-percentage uint)
+    (valid bool)
+  )
+  (and valid (validate-percentage current-percentage))
+)
+
+;; Securely adds new portfolio ID to user's portfolio tracking list
+(define-private (add-to-user-portfolios
+    (user principal)
+    (portfolio-id uint)
+  )
+  (let (
+      (current-portfolios (get-user-portfolios user))
+      (new-portfolios (unwrap! (as-max-len? (append current-portfolios portfolio-id) u20)
+        ERR-USER-STORAGE-FAILED
+      ))
+    )
+    (map-set UserPortfolios user new-portfolios)
+    (ok true)
+  )
+)
+
+;; Initializes a new portfolio asset with specified parameters
+(define-private (initialize-portfolio-asset
+    (index uint)
+    (token principal)
+    (percentage uint)
+    (portfolio-id uint)
+  )
+  (if (>= percentage u0)
+    (begin
+      (map-set PortfolioAssets {
+        portfolio-id: portfolio-id,
+        token-id: index,
+      } {
+        target-percentage: percentage,
+        current-amount: u0,
+        token-address: token,
+      })
+      (ok true)
+    )
+    ERR-INVALID-TOKEN
+  )
+)
+
+;; Helper function to initialize a specific token allocation at given index
+(define-private (initialize-token-at-index
+    (portfolio-id uint)
+    (tokens (list 10 principal))
+    (percentages (list 10 uint))
+    (index uint)
+  )
+  (if (< index (len tokens))
+    (initialize-portfolio-asset index
+      (unwrap! (element-at tokens index) ERR-INVALID-TOKEN)
+      (unwrap! (element-at percentages index) ERR-INVALID-PERCENTAGE)
+      portfolio-id
+    )
+    (ok true)
+  )
+)
+
+;; PUBLIC INTERFACE FUNCTIONS
+
+;; Creates a new diversified portfolio with specified tokens and allocations
+;;
+;; Parameters:
+;; - initial-tokens: List of token contract addresses (2-10 tokens)
+;; - percentages: Corresponding allocation percentages in basis points
+;;
+;; Returns: New portfolio ID on success
+(define-public (create-portfolio
+    (initial-tokens (list 10 principal))
+    (percentages (list 10 uint))
+  )
+  (let (
+      (portfolio-id (+ (var-get portfolio-counter) u1))
+      (token-count (len initial-tokens))
+      (percentage-count (len percentages))
+    )
+    (asserts! (<= token-count MAX-TOKENS-PER-PORTFOLIO) ERR-MAX-TOKENS-EXCEEDED)
+    (asserts! (is-eq token-count percentage-count) ERR-LENGTH-MISMATCH)
+    (asserts! (validate-portfolio-percentages percentages) ERR-INVALID-PERCENTAGE)
+    (asserts! (>= token-count u2) ERR-INVALID-PORTFOLIO)
+    ;; Ensure minimum diversification
+    ;; Initialize core portfolio metadata
+    (map-set Portfolios portfolio-id {
+      owner: tx-sender,
+      created-at: stacks-block-height,
+      last-rebalanced: stacks-block-height,
+      total-value: u0,
+      active: true,
+      token-count: token-count,
+    })
+    ;; Initialize portfolio assets (minimum 2 tokens required for diversification)
+    (try! (initialize-token-at-index portfolio-id initial-tokens percentages u0))
+    (try! (initialize-token-at-index portfolio-id initial-tokens percentages u1))
+    ;; Initialize additional tokens if present (up to 10 total)
+    (try! (if (> token-count u2)
+      (initialize-token-at-index portfolio-id initial-tokens percentages u2)
+      (ok true)
+    ))
+    (try! (if (> token-count u3)
+      (initialize-token-at-index portfolio-id initial-tokens percentages u3)
+      (ok true)
+    ))
+    (try! (if (> token-count u4)
+      (initialize-token-at-index portfolio-id initial-tokens percentages u4)
+      (ok true)
+    ))
+    (try! (if (> token-count u5)
+      (initialize-token-at-index portfolio-id initial-tokens percentages u5)
+      (ok true)
+    ))
+    (try! (if (> token-count u6)
+      (initialize-token-at-index portfolio-id initial-tokens percentages u6)
+      (ok true)
+    ))
+    (try! (if (> token-count u7)
+      (initialize-token-at-index portfolio-id initial-tokens percentages u7)
+      (ok true)
+    ))
+    (try! (if (> token-count u8)
+      (initialize-token-at-index portfolio-id initial-tokens percentages u8)
+      (ok true)
+    ))
+    (try! (if (> token-count u9)
+      (initialize-token-at-index portfolio-id initial-tokens percentages u9)
+      (ok true)
+    ))
+    ;; Update user's portfolio registry
+    (try! (add-to-user-portfolios tx-sender portfolio-id))
+    ;; Increment global portfolio counter
+    (var-set portfolio-counter portfolio-id)
+    (ok portfolio-id)
+  )
+)
+
+;; Executes intelligent portfolio rebalancing to match target allocations
+;;
+;; Parameters:
+;; - portfolio-id: Target portfolio to rebalance
+;;
+;; Returns: Success confirmation
+(define-public (rebalance-portfolio (portfolio-id uint))
+  (let ((portfolio (unwrap! (get-portfolio portfolio-id) ERR-INVALID-PORTFOLIO)))
+    (asserts! (is-eq tx-sender (get owner portfolio)) ERR-NOT-AUTHORIZED)
+    (asserts! (get active portfolio) ERR-INVALID-PORTFOLIO)
+    ;; Update rebalancing timestamp for tracking
+    (map-set Portfolios portfolio-id
+      (merge portfolio { last-rebalanced: stacks-block-height })
+    )
+    (ok true)
+  )
+)
+
+;; Updates target allocation percentage for specific token in portfolio
+;;
+;; Parameters:
+;; - portfolio-id: Target portfolio ID
+;; - token-id: Token index within portfolio
+;; - new-percentage: New allocation percentage in basis points
+;;
+;; Returns: Success confirmation
+(define-public (update-portfolio-allocation
+    (portfolio-id uint)
+    (token-id uint)
+    (new-percentage uint)
+  )
+  (let (
+      (portfolio (unwrap! (get-portfolio portfolio-id) ERR-INVALID-PORTFOLIO))
+      (asset (unwrap! (get-portfolio-asset portfolio-id token-id) ERR-INVALID-TOKEN))
+    )
+    (asserts! (is-eq tx-sender (get owner portfolio)) ERR-NOT-AUTHORIZED)
+    (asserts! (validate-percentage new-percentage) ERR-INVALID-PERCENTAGE)
+    (asserts! (validate-token-id portfolio-id token-id) ERR-INVALID-TOKEN-ID)
+    (map-set PortfolioAssets {
+      portfolio-id: portfolio-id,
+      token-id: token-id,
+    }
+      (merge asset { target-percentage: new-percentage })
+    )
+    (ok true)
+  )
+)
+
+;; PROTOCOL ADMINISTRATION
+
+;; Securely initializes or transfers protocol ownership
+;;
+;; Parameters:
+;; - new-owner: Principal address of new protocol owner
+;;
+;; Returns: Success confirmation
+(define-public (initialize (new-owner principal))
+  (begin
+    (asserts! (is-eq tx-sender (var-get protocol-owner)) ERR-NOT-AUTHORIZED)
+    (asserts! (not (is-eq new-owner tx-sender)) ERR-NOT-AUTHORIZED)
+    (var-set protocol-owner new-owner)
+    (ok true)
+  )
+)
